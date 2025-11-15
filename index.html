@@ -1,0 +1,723 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>OZON Run</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #001A34;
+      --road: #1E2430;
+      --snow: #EDF3FF;
+      --hud-bg: rgba(0, 0, 0, 0.45);
+      --hud-text: #FFFFFF;
+      --btn-pink: #F1117E;
+      --btn-blue: #00A2FF;
+      --btn-text: #FFFFFF;
+    }
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--hud-text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+    }
+
+    #wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 10px;
+      gap: 10px;
+    }
+
+    #titleRow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 18px;
+    }
+
+    #hud {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: var(--hud-bg);
+      font-size: 13px;
+    }
+    #hud span.value {
+      font-weight: 600;
+    }
+
+    #game {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 0;
+    }
+
+    canvas {
+      background: #000;
+      border-radius: 16px;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+      touch-action: none;
+    }
+
+    #controls {
+      display: flex;
+      justify-content: center;
+      gap: 14px;
+      margin-top: 4px;
+    }
+    .ctrl-btn {
+      min-width: 80px;
+      padding: 10px 14px;
+      border-radius: 999px;
+      border: none;
+      background: var(--btn-blue);
+      color: var(--btn-text);
+      font-size: 20px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .ctrl-btn:active {
+      transform: translateY(1px);
+      opacity: 0.9;
+    }
+
+    /* Overlay */
+    #overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.65);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 20;
+    }
+    #overlay.hidden { display: none; }
+
+    #overlayCard {
+      width: 90%;
+      max-width: 360px;
+      border-radius: 18px;
+      padding: 20px 18px 16px;
+      text-align: center;
+      background: #005BFF;
+      color: #fff;
+    }
+    #overlayCard.crash {
+      background: #001A34;
+    }
+
+    #overlayTitle {
+      font-size: 20px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    #overlayText {
+      font-size: 14px;
+      opacity: 0.9;
+      margin-bottom: 8px;
+      white-space: pre-line;
+    }
+    #overlayExtra {
+      font-size: 13px;
+      margin-bottom: 8px;
+      opacity: 0.85;
+    }
+
+    #soundToggle {
+      margin-bottom: 10px;
+      border-radius: 999px;
+      padding: 6px 10px;
+      border: none;
+      background: rgba(0,0,0,0.2);
+      color: #fff;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    #soundToggle:active {
+      transform: translateY(1px);
+      opacity: 0.9;
+    }
+
+    #overlayBtn {
+      width: 100%;
+      border-radius: 999px;
+      padding: 10px 14px;
+      border: none;
+      background: #F1117E;
+      color: #fff;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    #overlayBtn:active {
+      transform: translateY(1px);
+      opacity: 0.9;
+    }
+  </style>
+</head>
+<body>
+<div id="wrap">
+  <div id="titleRow">OZON Run</div>
+
+  <div id="hud">
+    <div>Осталось: <span id="hudDistance" class="value">30</span> км</div>
+    <div>Складов: <span id="hudWarehouses" class="value">0</span></div>
+  </div>
+
+  <div id="game">
+    <canvas id="cv" width="360" height="640"></canvas>
+  </div>
+
+  <div id="controls">
+    <button id="btnLeft" class="ctrl-btn">⟵</button>
+    <button id="btnRight" class="ctrl-btn">⟶</button>
+  </div>
+</div>
+
+<!-- Overlay -->
+<div id="overlay">
+  <div id="overlayCard">
+    <div id="overlayTitle">OZON Run</div>
+    <div id="overlayText">Доставить все посылки!</div>
+    <div id="overlayExtra"></div>
+    <button id="soundToggle">🔇 Звук: Выкл</button>
+    <button id="overlayBtn">Старт!</button>
+  </div>
+</div>
+
+<!-- Один общий звук игры -->
+<audio id="bgSound" src="game-sound.mp3" loop preload="auto"></audio>
+
+<script>
+(function () {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  try { tg && tg.ready(); tg && tg.expand(); } catch (e) {}
+
+  // ---------- DOM ----------
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+
+  const hudDistance = document.getElementById('hudDistance');
+  const hudWarehouses = document.getElementById('hudWarehouses');
+
+  const btnLeft = document.getElementById('btnLeft');
+  const btnRight = document.getElementById('btnRight');
+
+  const overlay = document.getElementById('overlay');
+  const overlayCard = document.getElementById('overlayCard');
+  const overlayTitle = document.getElementById('overlayTitle');
+  const overlayText = document.getElementById('overlayText');
+  const overlayExtra = document.getElementById('overlayExtra');
+  const overlayBtn = document.getElementById('overlayBtn');
+  const soundToggle = document.getElementById('soundToggle');
+
+  const bgSound = document.getElementById('bgSound');
+
+  let soundOn = false;
+
+  function updateSoundState() {
+    if (!bgSound) return;
+    if (soundOn) {
+      soundToggle.textContent = '🔊 Звук: Вкл';
+      bgSound.play().catch(() => {});
+    } else {
+      soundToggle.textContent = '🔇 Звук: Выкл';
+      bgSound.pause();
+      bgSound.currentTime = 0;
+    }
+  }
+
+  soundToggle.addEventListener('click', () => {
+    soundOn = !soundOn;
+    updateSoundState();
+  });
+
+  function fitCanvas() {
+    const pad = 20;
+    const maxW = window.innerWidth - pad * 2;
+    const maxH = window.innerHeight - 200;
+    const baseW = cv.width;
+    const baseH = cv.height;
+    const scale = Math.min(maxW / baseW, maxH / baseH, 1.2);
+    cv.style.width = (baseW * scale) + 'px';
+    cv.style.height = (baseH * scale) + 'px';
+  }
+  window.addEventListener('resize', fitCanvas);
+  fitCanvas();
+
+  // ---------- Assets ----------
+  function loadImage(src) {
+    const img = new Image();
+    img.src = src;
+    return img;
+  }
+
+  const imgVan       = loadImage('van.png');
+  const imgSedan     = loadImage('car_sedan.png');
+  const imgHatch     = loadImage('car_hatch.png');
+  const imgWagon     = loadImage('car_wagon.png');
+  const imgMinivan   = loadImage('car_minivan.png');
+  const imgTree1     = loadImage('tree1.png');
+  const imgTree2     = loadImage('tree2.png');
+  const imgWarehouse = loadImage('warehouse.png');
+
+  const trafficSprites = [imgSedan, imgHatch, imgWagon, imgMinivan];
+  const treeSprites = [imgTree1, imgTree2];
+
+  // ---------- Consts ----------
+  const ROAD_WIDTH = 240;
+  const ROUND_KM = 30;
+  const KM_PER_SECOND = 0.5; // 1 км за 2 сек
+
+  const INITIAL_TRAFFIC_DENSITY = 0.7;
+  const TRAFFIC_GROWTH_PER_ROUND = 0.07;
+
+  const PLAYER_W = 48;
+  const PLAYER_H = 88;
+
+  const NPC_W = 46;
+  const NPC_H = 82;
+
+  const OFFROAD_SPEED_FACTOR = 0.2;
+  const PIXELS_PER_SECOND_BASE = 240;
+
+  const SPAWN_INTERVAL_BASE = 1.1;
+  const SPAWN_START_KM = 2;
+  const SPAWN_STOP_KM  = 3;
+
+  const WAREHOUSE_H = 120;          // высота ворот на экране
+  const WAREHOUSE_SPAWN_KM = 1.5;   // на каком расстоянии до финиша появляется склад
+
+  // ---------- Game state ----------
+  let scene = 'menu'; // 'menu' | 'game' | 'crash' | 'finish'
+
+  let warehousesDelivered = 0;
+  let trafficDensity = INITIAL_TRAFFIC_DENSITY;
+
+  let player = {
+    laneIndex: 2,
+    x: 0,
+    y: 0,
+    w: PLAYER_W,
+    h: PLAYER_H
+  };
+
+  let laneCenters = [];
+  let roadLeft = 0;
+  let roadRight = 0;
+  let laneWidth = 0;
+
+  let npcs = [];
+  let trees = [];
+  let warehouseObj = null; // {x,y,w,h} когда склад существует
+
+  let distanceKm = ROUND_KM;
+  let timeRunning = 0;
+  let spawnTimer = 0;
+  let treeTimer = 0;
+  let lastTime = 0;
+
+  let lineDashOffset = 0; // смещение для прерывистых линий дороги
+
+  // ---------- Helpers ----------
+  function resetRound() {
+    npcs = [];
+    trees = [];
+    warehouseObj = null;
+    timeRunning = 0;
+    distanceKm = ROUND_KM;
+    spawnTimer = 0;
+    treeTimer = 0;
+    lineDashOffset = 0;
+
+    roadLeft = (cv.width - ROAD_WIDTH) / 2;
+    roadRight = roadLeft + ROAD_WIDTH;
+    laneWidth = ROAD_WIDTH / 3;
+
+    laneCenters = [
+      roadLeft,                        // левая обочина (50% машины)
+      roadLeft + laneWidth * 0.5,      // левая полоса
+      roadLeft + laneWidth * 1.5,      // центр
+      roadLeft + laneWidth * 2.5,      // правая полоса
+      roadRight                        // правая обочина (50% машины)
+    ];
+
+    player.laneIndex = 2;
+    player.y = cv.height - player.h - 20;
+    player.x = laneCenters[player.laneIndex] - player.w / 2;
+
+    hudDistance.textContent = ROUND_KM.toString();
+    hudWarehouses.textContent = warehousesDelivered.toString();
+  }
+
+  function showMenuScreen() {
+    scene = 'menu';
+    overlay.classList.remove('hidden');
+    overlayCard.classList.remove('crash');
+    overlayCard.style.background = '#005BFF';
+
+    overlayTitle.textContent = 'OZON Run';
+    overlayText.textContent = 'Доставить все посылки!';
+    overlayExtra.textContent = '';
+    overlayBtn.textContent = 'Старт!';
+  }
+
+  function showCrashScreen() {
+    scene = 'crash';
+    overlay.classList.remove('hidden');
+    overlayCard.classList.add('crash');
+    overlayCard.style.background = '#001A34';
+
+    overlayTitle.textContent = 'Ой… Авария.';
+    overlayText.textContent = 'Попробуем ещё раз доставить посылки?';
+    overlayExtra.textContent = 'Складов доставлено: ' + warehousesDelivered;
+    overlayBtn.textContent = 'Заново';
+  }
+
+  function showFinishScreen() {
+    scene = 'finish';
+    overlay.classList.remove('hidden');
+    overlayCard.classList.remove('crash');
+    overlayCard.style.background = '#005BFF';
+
+    overlayTitle.textContent = 'Посылки доставлены!';
+    overlayText.textContent = 'Вы успешно доехали до пункта выдачи.';
+    overlayExtra.textContent = 'Складов доставлено: ' + warehousesDelivered;
+    overlayBtn.textContent = 'К следующему складу';
+  }
+
+  overlayBtn.addEventListener('click', () => {
+    if (scene === 'menu') {
+      warehousesDelivered = 0;
+      trafficDensity = INITIAL_TRAFFIC_DENSITY;
+      resetRound();
+      overlay.classList.add('hidden');
+      scene = 'game';
+      lastTime = performance.now();
+      updateSoundState();
+    } else if (scene === 'crash') {
+      resetRound();
+      overlay.classList.add('hidden');
+      scene = 'game';
+      lastTime = performance.now();
+      updateSoundState();
+    } else if (scene === 'finish') {
+      warehousesDelivered++;
+      trafficDensity = INITIAL_TRAFFIC_DENSITY + warehousesDelivered * TRAFFIC_GROWTH_PER_ROUND;
+      resetRound();
+      overlay.classList.add('hidden');
+      scene = 'game';
+      lastTime = performance.now();
+      updateSoundState();
+    }
+  });
+
+  function isOffroad() {
+    return (player.laneIndex === 0 || player.laneIndex === laneCenters.length - 1);
+  }
+
+  function moveLeft() {
+    if (player.laneIndex > 0) {
+      player.laneIndex--;
+    }
+  }
+
+  function moveRight() {
+    if (player.laneIndex < laneCenters.length - 1) {
+      player.laneIndex++;
+    }
+  }
+
+  btnLeft.addEventListener('click', () => {
+    if (scene === 'game') moveLeft();
+  });
+
+  btnRight.addEventListener('click', () => {
+    if (scene === 'game') moveRight();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (scene === 'game') {
+      if (e.key === 'ArrowLeft') moveLeft();
+      if (e.key === 'ArrowRight') moveRight();
+    } else if (scene !== 'game' && e.key === 'Enter') {
+      overlayBtn.click();
+    }
+  });
+
+  function rectOverlap(a, b) {
+    return !(
+      a.x + a.w < b.x ||
+      a.x > b.x + b.w ||
+      a.y + a.h < b.y ||
+      a.y > b.y + b.h
+    );
+  }
+
+  function spawnNpc() {
+    // не спавним новые машины после появления склада
+    if (warehouseObj) return;
+
+    const laneIndex = 1 + Math.floor(Math.random() * 3);
+    const spriteIndex = Math.floor(Math.random() * trafficSprites.length);
+    const speedFactor = 1.0 + Math.random() * 0.20;
+
+    const newNpc = {
+      x: laneCenters[laneIndex] - NPC_W / 2,
+      y: -NPC_H - 10,
+      w: NPC_W,
+      h: NPC_H,
+      speedFactor,
+      laneIndex,
+      spriteIndex
+    };
+
+    // не спавнить слишком близко по вертикали в той же полосе
+    for (const o of npcs) {
+      if (o.laneIndex === newNpc.laneIndex) {
+        const verticalDist = Math.abs(o.y - newNpc.y);
+        if (verticalDist < NPC_H * 2) {
+          return;
+        }
+      }
+    }
+
+    // не допускаем "стену": все три полосы заняты в одном окне
+    const windowTop = newNpc.y - NPC_H * 2;
+    const windowBottom = newNpc.y + NPC_H * 2;
+    const occupied = new Set();
+
+    for (const o of npcs) {
+      if (o.y >= windowTop && o.y <= windowBottom) {
+        if (o.laneIndex >= 1 && o.laneIndex <= 3) {
+          occupied.add(o.laneIndex);
+        }
+      }
+    }
+    if (newNpc.laneIndex >= 1 && newNpc.laneIndex <= 3) {
+      occupied.add(newNpc.laneIndex);
+    }
+
+    if (occupied.size >= 3) {
+      // все 3 полосы были бы заняты — не спавним
+      return;
+    }
+
+    npcs.push(newNpc);
+  }
+
+  function spawnTree() {
+    const side = Math.random() < 0.5 ? 'left' : 'right';
+    const sprite = treeSprites[Math.floor(Math.random() * treeSprites.length)];
+    let x;
+    if (side === 'left') {
+      x = roadLeft - 40 - Math.random() * 40;
+    } else {
+      x = roadRight + 10 + Math.random() * 40;
+    }
+    trees.push({
+      x,
+      y: -40,
+      w: 40,
+      h: 40,
+      sprite
+    });
+  }
+
+  function spawnWarehouse() {
+    warehouseObj = {
+      x: roadLeft,
+      y: -WAREHOUSE_H - 10,
+      w: ROAD_WIDTH,
+      h: WAREHOUSE_H
+    };
+  }
+
+  function update(dtMs) {
+    if (scene !== 'game') return;
+
+    const dt = dtMs / 1000;
+
+    // расстояние и время
+    timeRunning += dt;
+    const traveledKm = timeRunning * KM_PER_SECOND;
+    distanceKm = Math.max(0, ROUND_KM - traveledKm);
+    hudDistance.textContent = distanceKm.toFixed(0);
+
+    // скорость мира
+    const speedFactor = isOffroad() ? OFFROAD_SPEED_FACTOR : 1.0;
+    const worldSpeed = PIXELS_PER_SECOND_BASE * speedFactor;
+
+    // появление склада, когда остаётся ~1.5 км
+    if (!warehouseObj && distanceKm <= WAREHOUSE_SPAWN_KM) {
+      spawnWarehouse();
+    }
+
+    // спавн машин (если склада ещё нет и мы не в последних 3 км)
+    spawnTimer += dt * trafficDensity;
+    if (!warehouseObj && distanceKm < ROUND_KM - SPAWN_START_KM && distanceKm > SPAWN_STOP_KM) {
+      if (spawnTimer >= SPAWN_INTERVAL_BASE) {
+        spawnTimer = 0;
+        spawnNpc();
+      }
+    }
+
+    // спавн деревьев
+    treeTimer += dt;
+    if (treeTimer >= 0.6) {
+      treeTimer = 0;
+      spawnTree();
+    }
+
+    // движение машин
+    for (let i = npcs.length - 1; i >= 0; i--) {
+      const n = npcs[i];
+      n.y += worldSpeed * dt * n.speedFactor;
+      if (n.y > cv.height + 60) {
+        npcs.splice(i, 1);
+      }
+    }
+
+    // движение деревьев
+    for (let i = trees.length - 1; i >= 0; i--) {
+      const t = trees[i];
+      t.y += worldSpeed * dt * 0.7;
+      if (t.y > cv.height + 60) {
+        trees.splice(i, 1);
+      }
+    }
+
+    // движение паттерна прерывистых линий
+    lineDashOffset += worldSpeed * dt * 0.7;
+    if (lineDashOffset > 1000) lineDashOffset -= 1000;
+
+    // движение склада
+    if (warehouseObj) {
+      warehouseObj.y += worldSpeed * dt;
+
+      // столкновение фургона со складом = финиш
+      player.x = laneCenters[player.laneIndex] - player.w / 2;
+      if (rectOverlap(player, warehouseObj)) {
+        distanceKm = 0;
+        hudDistance.textContent = '0';
+        showFinishScreen();
+        return;
+      }
+    }
+
+    // проверка столкновений с машинами
+    player.x = laneCenters[player.laneIndex] - player.w / 2;
+    for (const n of npcs) {
+      const carBox = { x: n.x, y: n.y, w: n.w, h: n.h };
+      if (rectOverlap(player, carBox)) {
+        showCrashScreen();
+        return;
+      }
+    }
+
+    // fallback: если по какой-то причине склад не появился, всё равно завершим по дистанции
+    if (!warehouseObj && distanceKm <= 0) {
+      showFinishScreen();
+      return;
+    }
+  }
+
+  function drawSprite(img, x, y, w, h) {
+    if (img && img.complete && img.naturalWidth > 0) {
+      ctx.drawImage(img, x, y, w, h);
+    } else {
+      // заглушка: прямоугольник
+      ctx.fillStyle = '#FF2D55';
+      ctx.fillRect(x, y, w, h);
+    }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+
+    // фон
+    ctx.fillStyle = '#001A34';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+
+    // обочины
+    ctx.fillStyle = '#EDF3FF';
+    ctx.fillRect(0, 0, roadLeft, cv.height);
+    ctx.fillRect(roadRight, 0, cv.width - roadRight, cv.height);
+
+    // дорога
+    ctx.fillStyle = '#1E2430';
+    ctx.fillRect(roadLeft, 0, ROAD_WIDTH, cv.height);
+
+    // прерывистые линии между 3 полосами (с движением вниз)
+    ctx.strokeStyle = '#9CA3AF';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([16, 24]);
+    ctx.lineDashOffset = -lineDashOffset;
+
+    const l1 = roadLeft + laneWidth;
+    const l2 = roadLeft + laneWidth * 2;
+
+    ctx.beginPath();
+    ctx.moveTo(l1, 0); ctx.lineTo(l1, cv.height);
+    ctx.moveTo(l2, 0); ctx.lineTo(l2, cv.height);
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+
+    // деревья
+    for (const t of trees) {
+      drawSprite(t.sprite, t.x, t.y, t.w, t.h);
+    }
+
+    // склад (ворота) поверх дороги
+    if (warehouseObj) {
+      drawSprite(imgWarehouse, warehouseObj.x, warehouseObj.y, warehouseObj.w, warehouseObj.h);
+    }
+
+    // трафик
+    for (const n of npcs) {
+      const sprite = trafficSprites[n.spriteIndex] || trafficSprites[0];
+      drawSprite(sprite, n.x, n.y, n.w, n.h);
+    }
+
+    // игрок
+    drawSprite(imgVan, player.x, player.y, player.w, player.h);
+  }
+
+  function loop(now) {
+    if (!lastTime) lastTime = now;
+    const dt = now - lastTime;
+    lastTime = now;
+
+    update(dt);
+    draw();
+
+    requestAnimationFrame(loop);
+  }
+
+  // старт
+  resetRound();
+  showMenuScreen();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
